@@ -18,7 +18,7 @@ There are no separate spec files in this repo. The cross-repo design that produc
 - Changing a scheduler's cadence, floor, jitter or in-flight rule → §5
 - Changing the storage format, compaction, or the geocheck digest file → §6
 - Adding/changing an env var → §7
-- Changing the Dockerfile, compose, `install.sh`, the workflow or the healthcheck → §8
+- Changing the Dockerfile, compose, the workflow or the healthcheck → §8
 - Changing a log line an operator is told to grep for → §9
 - Changing how a number is measured → §10 (and say which upstream behaviour it now matches or departs from)
 - A "not yet" in §11 becomes "done" → move it into the section that owns it
@@ -40,7 +40,7 @@ The same protocol applies in `aerio-crm`; the heartbeat contract is documented o
 | Language | Node.js ≥ 22, ES modules, **no third-party dependencies** (`node:*` only) |
 | Source | ~1 650 LOC in [src/](src/), 15 modules; tests in [test/](test/) (`node --test`, no framework) |
 | Image | `ghcr.io/wakeupmetha/cloudflare-speedtest-node:latest` (multi-arch, built by [.github/workflows/docker.yml](.github/workflows/docker.yml)); bundles the `geocheck` binary copied from `remnawave/geocheck` |
-| Install | Two commands, both printed by the panel with the token in them: `docker run …`, or [install.sh](install.sh) for a systemd unit under `/opt/aerio-agent`. Both need this repo **public** (§11). |
+| Install | One `docker run …` line printed by the panel with the token in it. The repo is **private**, the GHCR image is **public**, so nodes pull without `docker login`. The systemd path (`install.sh`) was removed on 2026-12-03 (AER-54): it fetched the script and the source archive from GitHub anonymously, which a private repo cannot serve. |
 | Local port | **9101**, **loopback only** by default — the panel never reads it |
 | Storage | `/data/history.ndjson` (ring, 1500 rows ≈ 31 days) + `/data/geocheck.json` (last digest) |
 | Outbound traffic | `speed.cloudflare.com` (each run), `ip-api.com` (once at boot), `PANEL_URL` (every 30 s), the ~40 hosts geocheck probes (every 6 h) |
@@ -106,7 +106,6 @@ curl -s -H "Authorization: Bearer devtok" localhost:9101/speedtest/last
 | `log.js` | Line logger — port of aerio-crm `src/server/log.ts` |
 | `format.js` | Boot banner + per-run result box (the two framed outputs) |
 | `version.js` | `VERSION` from package.json |
-| `install.sh` | Not part of the running agent: the systemd installer the panel hands out (§8) |
 
 ---
 
@@ -244,49 +243,9 @@ run and the heartbeat is ~1 KB every 30 s — neither is worth tuning.
 
 ## 8. Build & deploy
 
-- [Dockerfile](Dockerfile): `FROM ${GEOCHECK_IMAGE:-remnawave/geocheck:latest} AS geocheck` → `node:22-alpine` (moved off `node:20-alpine` on 2026-11-21: Node 20 reached end of life on 2026-04-30; `engines`, CI and `install.sh` moved to ≥ 22 with it), copies `/usr/local/bin/geocheck`, `USER node`, `BIND=127.0.0.1`, no `npm install` layer (zero deps). Healthcheck `wget /health` every 30 s.
+- [Dockerfile](Dockerfile): `FROM ${GEOCHECK_IMAGE:-remnawave/geocheck:latest} AS geocheck` → `node:22-alpine` (moved off `node:20-alpine` on 2026-11-21: Node 20 reached end of life on 2026-04-30; `engines` and CI moved to ≥ 22 with it), copies `/usr/local/bin/geocheck`, `USER node`, `BIND=127.0.0.1`, no `npm install` layer (zero deps). Healthcheck `wget /health` every 30 s.
 - [docker-compose.yml](docker-compose.yml): one service `agent` (container `aerio-agent`), image from GHCR with `build: .` for local builds, `env_file: .env` (so every knob in `.env.example` reaches the container; the `environment:` block only carries defaults), **no `ports:`**, named volume `agent-data:/data`.
-### `install.sh` — the no-Docker path
-
-The panel's dialog offers a second install line, shaped like Beszel's, with
-the same two values in it (`-t <token>`, `-url <panel>`):
-
-```bash
-curl -sL https://raw.githubusercontent.com/wakeupmetha/cloudflare-speedtest-node/main/install.sh -o /tmp/aerio-agent-install.sh \
-  && chmod +x /tmp/aerio-agent-install.sh \
-  && sudo /tmp/aerio-agent-install.sh -t "<token>" -url "https://console.aerio.my"
-```
-
-What it does, in order: validate the token/URL, refuse anything that is not
-Linux+systemd or not root, pick the arch, **reuse the host's node when it is
-≥ 22** and otherwise download the pinned official tarball (22.23.5) into
-`$PREFIX/node` (checksum-verified against `SHASUMS256.txt`), fetch the agent
-source from the repo archive, fetch `geocheck` from its own releases
-(checksum-verified against `checksums.txt`), create the `aerio-agent` system
-user, write `/etc/aerio-agent.env` at `0600 root:root`, write the unit, and
-`enable --now`.
-
-- **The token is in the env file, not the unit.** `systemctl cat` and
-  `systemd-analyze` print the unit to any user; `EnvironmentFile` is read by
-  systemd itself before privileges are dropped, so `0600 root:root` is both
-  safe and sufficient.
-- **The unit is hardened** — `NoNewPrivileges`, `PrivateTmp`,
-  `ProtectSystem=strict`, `ProtectHome`, and `ReadWritePaths=$PREFIX/data`,
-  which is the only path the agent writes.
-- **Re-running is the upgrade and the rotation.** It replaces `app/`,
-  rewrites the env file and restarts; `data/` is untouched.
-- **`--uninstall`** stops and removes the unit, the env file and the code,
-  keeping `data/` unless `--purge`. Flags: `--interval`, `--geocheck-interval`,
-  `--no-geocheck`; env overrides `NODE_VERSION` (pinned, one line to bump),
-  `PREFIX`, `AERIO_AGENT_REPO`, `AERIO_AGENT_REF`.
-- It warns when a Docker `aerio-agent` is already running on the host: two
-  agents sharing one token both report as the same node.
-
-Validated on macOS only — every argument and error path, plus a live
-download+checksum+extract of the real `geocheck_linux_amd64` asset. The
-systemd half has never run (§11).
-
-- [.github/workflows/docker.yml](.github/workflows/docker.yml): `npm test` on every push/PR (also `workflow_dispatch`); on `main` and `v*` tags builds `linux/amd64,linux/arm64` and pushes `ghcr.io/wakeupmetha/cloudflare-speedtest-node:{latest, X.Y.Z, X.Y}` — no per-commit tags, the `revision` label carries the sha. First run on 2026-09-03 (run 33735983736) was green; the package is created **private** by GitHub's default and must be flipped to public once in the package settings, or every node needs `docker login ghcr.io`.
+- [.github/workflows/docker.yml](.github/workflows/docker.yml): `npm test` on every push/PR (also `workflow_dispatch`); on `main` and `v*` tags builds `linux/amd64,linux/arm64` and pushes `ghcr.io/wakeupmetha/cloudflare-speedtest-node:{latest, X.Y.Z, X.Y}` — no per-commit tags, the `revision` label carries the sha. First run on 2026-09-03 (run 33735983736) was green; the package is created **private** by GitHub's default; it was switched to public on 2026-12-03 (AER-54), so nodes pull anonymously while the repository itself stays private.
 - The install line the panel shows (needs the image published — first push to `main` does that):
 
 ```bash
@@ -348,10 +307,7 @@ Read from the upstream's `src/engine/*.rs`, `metrics.rs`, `quality.rs`, `constan
 | Item | State |
 |---|---|
 | **Run on a real VPN node** | Two nodes (SWE-UP, OVH) on 0.2.0 since early September — that is how the hung-run stall of §5 was found. Update them to 0.2.1. |
-| **Published image** | Published 2026-09-03 (`latest` = `0b75260`, amd64 + arm64). **Still private** until the package visibility is switched to public in GitHub — until then the install line needs `docker login ghcr.io` first. |
-| **Repository is private** | **Blocks both install paths.** The Docker line pulls from GHCR (package private too) and the systemd line curls `install.sh` plus the source archive from GitHub — anonymously, both 404. Make the repo and the GHCR package public, or neither command works as printed. |
-| **`install.sh` on a real host** | Never run end to end: no Linux box and no Docker daemon here. Arg parsing, every error path and the geocheck download+checksum+extract are verified; the Node download, the systemd unit, the service user and `--uninstall` are not. |
-| **Single-binary distribution** | Not planned, and no longer needed: `install.sh` gives the Beszel-style one-liner without one, fetching a runtime when the host lacks it. A true SEA build would only remove the nodejs.org dependency, at the cost of a per-arch release pipeline. |
+| **Install without Docker** | Removed on 2026-12-03 (AER-54) with the repo going private. Docker is the only path; bring it back only with an artifact that does not need the repo (a release asset or a SEA binary). |
 | **History in the panel** | The last 48 runs ride every heartbeat (0.2.1) so the chart survives a panel restart; the archive (1500 rows) stays on the agent (`/speedtest/history`, ndjson) — the panel has no durable store. |
 | **geocheck path analysis / tunnel detection** | Deliberately off (`--no-mtr --no-detect`): needs NET_RAW, takes minutes, different question. `GEOCHECK_ARGS` can turn it on; the digest ignores those sections. |
 | **UDP loss probe** (upstream TURN) | Not ported. |
