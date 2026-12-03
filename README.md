@@ -21,16 +21,10 @@
 
 ## Запуск на новом сервере
 
-**Что нужно:** Linux-нода с Docker (для варианта через compose — ещё плагин `docker compose`) или с systemd для установки без Docker. Нода уже заведена в Remnawave, и консоль (`aerio-crm`) доступна с ноды по HTTPS: сначала поднимаются aerio-v2 и консоль, потом агенты. Домен, reverse proxy и открытые порты на ноде не нужны.
+**Что нужно:** Linux-нода с Docker. Установка без Docker (systemd, `install.sh`) убрана 2026-12-03 вместе с переводом репозитория в приватные (AER-54): скрипт и архив исходников скачивались с GitHub анонимно. Нода уже заведена в Remnawave, и консоль (`aerio-crm`) доступна с ноды по HTTPS: сначала поднимаются aerio-v2 и консоль, потом агенты. Домен, reverse proxy и открытые порты на ноде не нужны.
 
 1. Получить токен. В консоли, на странице `/cluster`, выбрать ноду, открыть диалог агента и нажать **Generate token**. Диалог сразу показывает готовую команду установки с `PANEL_URL` и `TOKEN`.
-2. Установить **одним из способов**.
-
-   **Docker** (основной способ). GHCR-пакет пока **приватный**, поэтому сначала войти в реестр токеном GitHub с правом `read:packages` (или собрать образ локально, см. «Откат»):
-
-   ```bash
-   echo <github-pat> | docker login ghcr.io -u <github-user> --password-stdin
-   ```
+2. Установить командой из диалога. Образ публичный, `docker login` не нужен:
 
    ```bash
    docker run -d --name aerio-agent --restart unless-stopped \
@@ -38,37 +32,19 @@
      -v aerio-agent-data:/data ghcr.io/wakeupmetha/cloudflare-speedtest-node:latest
    ```
 
-   **Compose** (из клона репозитория):
-
-   ```bash
-   git clone https://github.com/wakeupmetha/aerio-node-agent.git && cd aerio-node-agent
-   cp .env.example .env        # заполнить TOKEN (PANEL_URL уже стоит)
-   docker compose up -d
-   ```
-
-   **systemd, без Docker.** Скрипт ставит агента в `/opt/aerio-agent` под отдельным пользователем. Если на хосте нет Node ≥ 22, скрипт скачает её сам. Токен кладётся в `/etc/aerio-agent.env` с правами `0600`:
-
-   ```bash
-   curl -sL https://raw.githubusercontent.com/wakeupmetha/cloudflare-speedtest-node/main/install.sh -o /tmp/aerio-agent-install.sh \
-     && chmod +x /tmp/aerio-agent-install.sh \
-     && sudo /tmp/aerio-agent-install.sh -t "<token>" -url "https://gw.aerio.my"
-   ```
-
-   Образ имеет имя `cloudflare-speedtest-node`, а не `aerio-node-agent`: имя образа закрепили до переименования репозитория, потому что ноды тянут образ по нему. Пока репозиторий и GHCR-пакет приватные, `docker login ghcr.io` нужен на каждой ноде, а systemd-вариант (скачивает `install.sh` и архив исходников анонимно) не работает вовсе. Когда их сделают публичными, логин станет не нужен.
+   Репозиторий приватный, образ публичный: `docker-compose.yml` из репозитория подходит тем, у кого есть доступ к клону, нодам он не нужен. Образ имеет имя `cloudflare-speedtest-node`, а не `aerio-node-agent`: имя образа закрепили до переименования репозитория, потому что ноды тянут образ по нему.
 3. Проверить, что агент работает. В логах должна появиться строка `paired as "<нода>"`, а карточка ноды на `/cluster` заполнится в течение 30 с:
 
    ```bash
-   docker logs -f aerio-agent        # compose: docker compose logs -f · systemd: journalctl -u aerio-agent -f
+   docker logs -f aerio-agent
    docker exec aerio-agent wget -qO- http://127.0.0.1:9101/health   # panel.paired, panel.lastError
-   curl -s http://127.0.0.1:9101/health                              # systemd: агент слушает loopback хоста
    ```
 
-4. **Обновление.** Для Docker: `docker pull ghcr.io/wakeupmetha/cloudflare-speedtest-node:latest`, затем `docker rm -f aerio-agent` и снова команда `docker run` из шага 2. Для compose: `git pull && docker compose pull && docker compose up -d`. Для systemd: заново выполнить всю строку `curl … && sudo …` из шага 2 — скрипт в `/tmp` мог не пережить перезагрузку. Во всех трёх случаях история сохраняется: она лежит в volume `aerio-agent-data` или в `/opt/aerio-agent/data`.
+4. **Обновление.** `docker pull ghcr.io/wakeupmetha/cloudflare-speedtest-node:latest`, затем `docker rm -f aerio-agent` и снова команда `docker run` из шага 2. История сохраняется: она лежит в volume `aerio-agent-data`.
 5. **Откат.** CI публикует `latest` из `main`, а теги `X.Y.Z`/`X.Y` — только из git-тегов `v*`, которых пока нет. Поэтому откатиться сейчас можно только локальной сборкой из клона на нужном коммите (`git checkout <коммит>`):
    - compose: `docker compose build && docker compose up -d`. Сборка идёт под тегом `…/cloudflare-speedtest-node:latest`, поэтому следующий `docker compose pull` из шага 4 молча вернёт свежий образ;
-   - `docker run`: `docker build -t aerio-agent:<коммит> .`, затем `docker rm -f aerio-agent` и команда из шага 2 с образом `aerio-agent:<коммит>` вместо `ghcr.io/…:latest`;
-   - systemd: скачать скрипт заново, как в шаге 2, и запустить с `AERIO_AGENT_REF`: `sudo AERIO_AGENT_REF=<коммит> /tmp/aerio-agent-install.sh -t … -url …`.
-6. **Удаление.** Для Docker: `docker rm -f aerio-agent`. Для systemd: скачать скрипт, как в шаге 2 (первые две команды строки), затем `sudo /tmp/aerio-agent-install.sh --uninstall`; с `--purge` удалятся и данные.
+   - `docker run`: `docker build -t aerio-agent:<коммит> .`, затем `docker rm -f aerio-agent` и команда из шага 2 с образом `aerio-agent:<коммит>` вместо `ghcr.io/…:latest`.
+6. **Удаление.** `docker rm -f aerio-agent`; `docker volume rm aerio-agent-data` удалит и историю.
 
 ## Обязательные переменные окружения
 
@@ -108,7 +84,7 @@ TOKEN=<из консоли> PANEL_URL=http://localhost:3030 INTERVAL_MS=120000 n
 | `ERROR panel token rejected by panel` | Консоль не знает этот `TOKEN` | Сгенерировать токен для этой ноды на `/cluster` и переустановить агента |
 | `WARN panel unreachable` | Неверный `PANEL_URL` или консоль недоступна | Проверить URL. Агент повторяет попытку каждые 30 с и, когда связь восстановится, пишет `paired as …` |
 | `WARN panel node address mismatch` | Публичный IP ноды не совпадает с её адресом в Remnawave. За NAT или при адресе-хостнейме это нормально, агент работает | Если нода не за NAT и заведена по IP — проверить, что токен взят из диалога именно этой ноды |
-| `WARN geocheck binary not found` | systemd: `install.sh` не смог скачать geocheck или запущен с `--no-geocheck`. Ручной запуск: `geocheck` нет в `PATH` | Перезапустить `install.sh` (шаг 2); вручную — установить `geocheck` или задать `GEOCHECK_BIN`. Speedtest работает и без него |
+| `WARN geocheck binary not found` | В образе geocheck есть, так что это ручной запуск без `geocheck` в `PATH` | Установить `geocheck` или задать `GEOCHECK_BIN`. Speedtest работает и без него |
 | `WARN speedtest run #N failed` | С ноды недоступен `speed.cloudflare.com` | Проблема с сетью или исходящим трафиком на ноде |
 
 Когда хартбиты проходят успешно, агент ничего не пишет в лог: состояние видно в `/health` → `panel.lastOkAt`. `LOG_LEVEL=debug` выводит каждый неудачный хартбит, `LOG_JSON=1` переключает лог в JSON.
