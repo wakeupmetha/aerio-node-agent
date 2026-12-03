@@ -42,7 +42,7 @@ The same protocol applies in `aerio-crm`; the heartbeat contract is documented o
 | Image | `ghcr.io/wakeupmetha/cloudflare-speedtest-node:latest` (multi-arch, built by [.github/workflows/docker.yml](.github/workflows/docker.yml)); bundles the `geocheck` binary copied from `remnawave/geocheck` |
 | Install | One `docker run …` line printed by the panel with the token in it. The repo is **private**, the GHCR image is **public**, so nodes pull without `docker login`. The systemd path (`install.sh`) was removed on 2026-12-03 (AER-54): it fetched the script and the source archive from GitHub anonymously, which a private repo cannot serve. |
 | Local port | **9101**, **loopback only** by default — the panel never reads it |
-| Storage | `/data/history.ndjson` (ring, 1500 rows ≈ 31 days) + `/data/geocheck.json` (last digest) |
+| Storage | `/data/history.ndjson` (ring, 1500 rows ≈ 31 days) + `/data/geocheck.json` (last digest) + `/data/geocheck-outbox.json` (undelivered digests, §6) |
 | Outbound traffic | `speed.cloudflare.com` (each run), `ip-api.com` (once at boot), `PANEL_URL` (every 30 s), the ~40 hosts geocheck probes (every 6 h) |
 | Consumer | `aerio-crm` — `services/api` ingests `POST /agent/heartbeat`; `/nodes` renders it. Detail: [aerio-crm/CLAUDE.md §4](../../aerio/console/CLAUDE.md) |
 
@@ -120,22 +120,25 @@ Headers: `Authorization: Bearer <TOKEN>`, `Content-Type: application/json`, `Use
   "agent": { "version": "0.2.1", "startedAt": "…", "heartbeatMs": 30000, "intervalMs": 1800000, "geocheckIntervalMs": 21600000, "geocheck": true },
   "node": { "ip": "203.0.113.10", "country": "Germany", "countryCode": "DE", "region": "Hesse", "city": "Frankfurt", "isp": "Hetzner" },
   "running": false, "nextRunAt": "…", "lastRunAt": "…",
-  "lastRunError": null,                 // reason of the newest FAILED run; null after a success
-  "last": { …speedtest row, §4 below… } | null,
+  "lastRunError":panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null,                 // reason of the newest FAILED run; null after a success
+  "last": { …speedtest row, §4 below… } |panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null,
   // ≥ 0.2.1: the newest 48 runs, oldest first — a panel restart redraws its
   // chart from the first heartbeat instead of one point per run (~4 KB/beat)
   "history": [{ "at": "…", "downMbps": 2399, "upMbps": 1937, "latencyMs": 34 }],
-  "geocheck": { …digest, §4 below… } | null
+  "geocheck": { …digest, §4 below… } |panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null,
+  // ≥ 0.3.0: the oldest digest in the outbox (§6), sent until acknowledged
+  "delivery": { "id": "<uuid>", "digest": { …digest… } } |panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null
 }
 ```
 
 Response `200`:
 
 ```jsonc
-{ "ok": true, "node": "de-fra-1", "commands": ["speedtest"], "expectedIp": "203.0.113.10" | null }
+{ "ok": true, "node": "de-fra-1", "commands": ["speedtest"], "expectedIp": "203.0.113.10" |panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null, "deliveryAck": "<uuid>"? }
 ```
 
 - `commands` — each is run once through the matching scheduler's `runOnce()` (in-flight shared), **not awaited** by the heartbeat: the run's completion pushes its own heartbeat.
+- `deliveryAck` — echoes `delivery.id`; the agent then drops that digest from the outbox and, while more remain, beats again at once. No ack ⇒ the digest stays and one WARN `gateway did not acknowledge geocheck delivery` is logged. 0.3.0 was written for a core receiver at `gw.aerio.my` that was never built (that host answers 404 on this path); the panel acks since aerio-console#29 (2026-12-03). Before that every node's outbox only grew.
 - `expectedIp` — the Remnawave node address when it is an IP literal; a mismatch with `node.ip` logs one WARN per distinct value.
 - `401 {error:"unknown_token", hint}` — logged at ERROR once and every 10 min while it persists.
 - any other failure — WARN on transition, DEBUG while it persists, INFO `paired as` on recovery with `after=<seconds>`.
@@ -162,8 +165,8 @@ Response `200`:
 {
   "ranAt": "…", "durationMs": 21450, "tool": "geocheck 0.3.0", "schema": 1,
   "ip": "203.0.113.10", "asn": 24940, "asName": "Hetzner Online GmbH",
-  "country": { "code": "DE", "name": "Germany", "percent": 92.5 } | null,      // consensus.ipv4[0]
-  "reputation": { "type": "hosting", "risk": 33, "vpn": false, "proxy": false, "tor": false, "hosting": true, "flags": ["hosting"] } | null,
+  "country": { "code": "DE", "name": "Germany", "percent": 92.5 } |panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null,      // consensus.ipv4[0]
+  "reputation": { "type": "hosting", "risk": 33, "vpn": false, "proxy": false, "tor": false, "hosting": true, "flags": ["hosting"] } |panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null,
   "services": [ { "id": "netflix_access", "name": "Netflix", "state": "available|restricted|blocked|error", "region"?: "DE", "detail"?: "…" } ],
   "findings": [ { "id", "title", "severity", "detail" } ],
   "summary": { "available": 11, "restricted": 1, "blocked": 2, "error": 0 }
@@ -176,7 +179,7 @@ Response `200`:
 
 | Route | Auth | Returns |
 |---|---|---|
-| `GET /health` | none | `{ok, version, node, hasHistory, historyCount, lastRunAt, nextRunAt, running, panel: {url, paired, node, lastOkAt, lastError} \| null, geocheck: {enabled, lastRunAt, nextRunAt, running, hasResult} \| {enabled:false}}` |
+| `GET /health` | none | `{ok, version, node, hasHistory, historyCount, lastRunAt, nextRunAt, running, panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null\| null, geocheck: {enabled, lastRunAt, nextRunAt, running, hasResult} \| {enabled:false}}` |
 | `GET /speedtest/last` | Bearer | `{node, …row}` · 404 before the first run |
 | `GET /speedtest/history?since=<ms>&limit=<n>` | Bearer | `{node, count, rows[]}` oldest-first |
 | `GET /speedtest` | Bearer | force a run; shares an in-flight one; 500 with the reason on failure |
@@ -195,7 +198,7 @@ One class, two instances. `setTimeout`-based: the follow-up is scheduled only af
 
 | Instance | Cadence | Floor | First run | On done | On error |
 |---|---|---|---|---|---|
-| `speedtest` | `INTERVAL_MS` (30 min) | 60 s | `FIRST_DELAY_MS` (5 s) | append to history, INFO line + result box, heartbeat | `lastRunError`, WARN + failed box, heartbeat |
+| `speedtest` | `INTERVAL_MS` (**0 = off** since 0.3.0: runs only on «Run now» / `GET /speedtest`) | 60 s | `FIRST_DELAY_MS` (5 s) | append to history, INFO line + result box, heartbeat | `lastRunError`, WARN + failed box, heartbeat |
 | `geocheck` | `GEOCHECK_INTERVAL_MS` (6 h) | 10 min | 60 s | save digest, INFO line, WARN listing blocked names, heartbeat | WARN with stderr head; previous digest kept |
 
 A speedtest and a geocheck may overlap: geocheck is ~40 small HTTPS requests and does not move the throughput number.
@@ -208,6 +211,8 @@ A speedtest and a geocheck may overlap: geocheck is ~40 small HTTPS requests and
 
 `geocheck.json` next to it — the last digest, written tmp + rename after every successful geocheck run and restored at boot so the panel is not blank for up to `GEOCHECK_INTERVAL_MS` after a container recreate. **Only a digest with `ranAt` and `services[]` is restored (2026-09-24)**: the panel requires both, and a truncated or hand-edited file used to turn every heartbeat into a 400 until the next geocheck overwrote it.
 
+`geocheck-outbox.json` (0.3.0) — every successful digest is appended here before anything else and removed only when a heartbeat reply acknowledges its id (§4 `deliveryAck`). FIFO, whole-file rewrite (tmp + rename), no size cap; `/health` → `panel.pendingDeliveries`.
+
 ---
 
 ## 7. Environment variables
@@ -217,7 +222,7 @@ A speedtest and a geocheck may overlap: geocheck is ~40 small HTTPS requests and
 | `TOKEN` | — | **required**; empty is fatal (framed error, exit 1) |
 | `PANEL_URL` | `""` | panel origin; must start with `http(s)://`; empty ⇒ standalone (WARN at boot, no push) |
 | `HEARTBEAT_MS` | `30000` | clamped to 5 s – 1 h and rounded — the panel's zod schema rejects anything else with a 400 on every beat (2026-09-24) |
-| `INTERVAL_MS` · `JITTER_PCT` · `FIRST_DELAY_MS` | `1800000` · `0.15` · `5000` | speedtest cadence (floor 60 s) |
+| `INTERVAL_MS` · `JITTER_PCT` · `FIRST_DELAY_MS` | `0` · `0.15` · `5000` | speedtest cadence (floor 60 s); `0` (default since 0.3.0) = no scheduled runs, so `nextRunAt` ispanel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null |
 | `RUN_TIMEOUT_MS` | `120000` | speedtest watchdog (§5); `0` turns it off |
 | `CONCURRENCY` · `DOWNLOAD_SEC` · `UPLOAD_SEC` | `4` · `5` · `5` | upstream defaults are 6 · 10 · 10 |
 | `LATENCY_SEC` · `PROBE_INTERVAL_MS` · `PROBE_TIMEOUT_MS` | `2` · `250` · `2000` | idle-latency window and probe cadence (upstream values). **`LATENCY_SAMPLES` is gone.** |
