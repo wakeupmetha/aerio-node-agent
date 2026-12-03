@@ -120,21 +120,21 @@ Headers: `Authorization: Bearer <TOKEN>`, `Content-Type: application/json`, `Use
   "agent": { "version": "0.2.1", "startedAt": "…", "heartbeatMs": 30000, "intervalMs": 1800000, "geocheckIntervalMs": 21600000, "geocheck": true },
   "node": { "ip": "203.0.113.10", "country": "Germany", "countryCode": "DE", "region": "Hesse", "city": "Frankfurt", "isp": "Hetzner" },
   "running": false, "nextRunAt": "…", "lastRunAt": "…",
-  "lastRunError":panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null,                 // reason of the newest FAILED run; null after a success
-  "last": { …speedtest row, §4 below… } |panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null,
+  "lastRunError": null,                 // reason of the newest FAILED run; null after a success
+  "last": { …speedtest row, §4 below… } | null,
   // ≥ 0.2.1: the newest 48 runs, oldest first — a panel restart redraws its
   // chart from the first heartbeat instead of one point per run (~4 KB/beat)
   "history": [{ "at": "…", "downMbps": 2399, "upMbps": 1937, "latencyMs": 34 }],
-  "geocheck": { …digest, §4 below… } |panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null,
+  "geocheck": { …digest, §4 below… } | null,
   // ≥ 0.3.0: the oldest digest in the outbox (§6), sent until acknowledged
-  "delivery": { "id": "<uuid>", "digest": { …digest… } } |panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null
+  "delivery": { "id": "<uuid>", "digest": { …digest… } } | null
 }
 ```
 
 Response `200`:
 
 ```jsonc
-{ "ok": true, "node": "de-fra-1", "commands": ["speedtest"], "expectedIp": "203.0.113.10" |panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null, "deliveryAck": "<uuid>"? }
+{ "ok": true, "node": "de-fra-1", "commands": ["speedtest"], "expectedIp": "203.0.113.10" | null, "deliveryAck": "<uuid>"? }
 ```
 
 - `commands` — each is run once through the matching scheduler's `runOnce()` (in-flight shared), **not awaited** by the heartbeat: the run's completion pushes its own heartbeat.
@@ -165,8 +165,8 @@ Response `200`:
 {
   "ranAt": "…", "durationMs": 21450, "tool": "geocheck 0.3.0", "schema": 1,
   "ip": "203.0.113.10", "asn": 24940, "asName": "Hetzner Online GmbH",
-  "country": { "code": "DE", "name": "Germany", "percent": 92.5 } |panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null,      // consensus.ipv4[0]
-  "reputation": { "type": "hosting", "risk": 33, "vpn": false, "proxy": false, "tor": false, "hosting": true, "flags": ["hosting"] } |panel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null,
+  "country": { "code": "DE", "name": "Germany", "percent": 92.5 } | null,      // consensus.ipv4[0]
+  "reputation": { "type": "hosting", "risk": 33, "vpn": false, "proxy": false, "tor": false, "hosting": true, "flags": ["hosting"] } | null,
   "services": [ { "id": "netflix_access", "name": "Netflix", "state": "available|restricted|blocked|error", "region"?: "DE", "detail"?: "…" } ],
   "findings": [ { "id", "title", "severity", "detail" } ],
   "summary": { "available": 11, "restricted": 1, "blocked": 2, "error": 0 }
