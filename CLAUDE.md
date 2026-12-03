@@ -306,7 +306,7 @@ Read from the upstream's `src/engine/*.rs`, `metrics.rs`, `quality.rs`, `constan
 
 | Item | State |
 |---|---|
-| **Run on a real VPN node** | Two nodes (SWE-UP, OVH) on 0.2.0 since early September — that is how the hung-run stall of §5 was found. Update them to 0.2.1. |
+| **Run on a real VPN node** | Done. Four hosts run 0.3.0 (`80bd8d6`, image digest `sha256:1e98933f…`) in Docker since 2026-12-03 (AER-55): OVH (srv-51), SWE-UP (srv-78), CLOUD-CDN-2 (srv-82), CLOUD-CDN-1 (ru-2). They had been installed with the old `install.sh`; the systemd unit is disabled, `/opt/aerio-agent` is left for rollback, and the history was copied into the `aerio-agent-data` volume. WL-RU-2/WL-RU-3 share a host with CLOUD-CDN-1/2. Three more agents still run **0.2.1** and report to the panel — DE-DTLX, DE-DTLX-2, PL-QWZ (seen in the `agent online` log, 2026-12-03); there is no SSH alias for them yet, so they are not updated. On RU hosts the boot ip-api lookup times out, so `node.ip` is null. The 0.2.0 run is how the hung-run stall of §5 was found. |
 | **Install without Docker** | Removed on 2026-12-03 (AER-54) with the repo going private. Docker is the only path; bring it back only with an artifact that does not need the repo (a release asset or a SEA binary). |
 | **History in the panel** | The last 48 runs ride every heartbeat (0.2.1) so the chart survives a panel restart; the archive (1500 rows) stays on the agent (`/speedtest/history`, ndjson) — the panel has no durable store. |
 | **geocheck path analysis / tunnel detection** | Deliberately off (`--no-mtr --no-detect`): needs NET_RAW, takes minutes, different question. `GEOCHECK_ARGS` can turn it on; the digest ignores those sections. |
