@@ -222,7 +222,7 @@ A speedtest and a geocheck may overlap: geocheck is ~40 small HTTPS requests and
 | `TOKEN` | — | **required**; empty is fatal (framed error, exit 1) |
 | `PANEL_URL` | `""` | panel origin; must start with `http(s)://`; empty ⇒ standalone (WARN at boot, no push) |
 | `HEARTBEAT_MS` | `30000` | clamped to 5 s – 1 h and rounded — the panel's zod schema rejects anything else with a 400 on every beat (2026-09-24) |
-| `INTERVAL_MS` · `JITTER_PCT` · `FIRST_DELAY_MS` | `0` · `0.15` · `5000` | speedtest cadence (floor 60 s); `0` (default since 0.3.0) = no scheduled runs, so `nextRunAt` ispanel: {url, paired, node, lastOkAt, lastError, pendingDeliveries} | null |
+| `INTERVAL_MS` · `JITTER_PCT` · `FIRST_DELAY_MS` | `0` · `0.15` · `5000` | speedtest cadence (floor 60 s); `0` (default since 0.3.0) = no scheduled runs, so `nextRunAt` is null |
 | `RUN_TIMEOUT_MS` | `120000` | speedtest watchdog (§5); `0` turns it off |
 | `CONCURRENCY` · `DOWNLOAD_SEC` · `UPLOAD_SEC` | `4` · `5` · `5` | upstream defaults are 6 · 10 · 10 |
 | `LATENCY_SEC` · `PROBE_INTERVAL_MS` · `PROBE_TIMEOUT_MS` | `2` · `250` · `2000` | idle-latency window and probe cadence (upstream values). **`LATENCY_SAMPLES` is gone.** |
