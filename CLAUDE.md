@@ -347,7 +347,7 @@ Read from the upstream's `src/engine/*.rs`, `metrics.rs`, `quality.rs`, `constan
 
 | Item | State |
 |---|---|
-| **Run on a real VPN node** | Two nodes (SWE-UP, OVH) on 0.2.0 since early September — that is how the hung-run stall of §5 was found. Update them to 0.2.1. |
+| **Run on a real VPN node** | Done. Four hosts run 0.3.0 (`80bd8d6`, image digest `sha256:1e98933f…`) in Docker since 2026-12-03 (AER-55): OVH (srv-51), SWE-UP (srv-78), CLOUD-CDN-2 (srv-82), CLOUD-CDN-1 (ru-2). They had been installed with the old `install.sh`; the systemd unit is disabled, `/opt/aerio-agent` is left for rollback, and the history was copied into the `aerio-agent-data` volume. WL-RU-2/WL-RU-3 share a host with CLOUD-CDN-1/2; the other nodes have no agent. On RU hosts the boot ip-api lookup times out, so `node.ip` is null. The 0.2.0 run is how the hung-run stall of §5 was found. |
 | **Published image** | Published 2026-09-03 (`latest` = `0b75260`, amd64 + arm64). **Still private** until the package visibility is switched to public in GitHub — until then the install line needs `docker login ghcr.io` first. |
 | **Repository is private** | **Blocks both install paths.** The Docker line pulls from GHCR (package private too) and the systemd line curls `install.sh` plus the source archive from GitHub — anonymously, both 404. Make the repo and the GHCR package public, or neither command works as printed. |
 | **`install.sh` on a real host** | Never run end to end: no Linux box and no Docker daemon here. Arg parsing, every error path and the geocheck download+checksum+extract are verified; the Node download, the systemd unit, the service user and `--uninstall` are not. |
