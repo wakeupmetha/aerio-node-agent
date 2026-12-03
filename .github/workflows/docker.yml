@@ -7,8 +7,8 @@
 # the sha, and a tag per push is noise in the package list.
 #
 # The package is created PRIVATE on first publish (GitHub's default for a
-# user-owned package); flip it to public once in the package settings or
-# every node needs `docker login ghcr.io` before the install line works.
+# user-owned package). It is public since 2026-12-03 (AER-54) while the repo
+# stays private: nodes pull anonymously, the source stays closed.
 name: docker
 
 on:
